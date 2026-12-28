@@ -1,0 +1,23 @@
+name: Build deb
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Theos
+        run: |
+          brew install ldid make
+          git clone --recursive --depth 1 --shallow-submodules https://github.com/theos/theos.git "$HOME/theos"
+      - name: Build
+        run: |
+          export THEOS="$HOME/theos"
+          export PATH="$(brew --prefix make)/libexec/gnubin:$PATH"
+          make package FINALPACKAGE=1
+          # arm64e must show USR00 (new ABI), otherwise Music crashes
+          otool -hv .theos/obj/LyricsAlign.dylib
+          otool -hv .theos/obj/LyricsAlign.dylib | grep -q USR00
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LyricsAlign-deb
+          path: packages/*.deb
