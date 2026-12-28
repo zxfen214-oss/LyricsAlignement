@@ -1,8 +1,8 @@
 Package: com.ameer.lyricsalign
 Name: LyricsAlign
-Version: 1.1.0
+Version: 1.1.1
 Architecture: iphoneos-arm64
-Description: Left or right Apple Music lyric lines using <left> and <right> tags.
+Description: Align Apple Music lyrics with <left>/<right> and honor eLRC final timestamps.
 Maintainer: Ameer
 Author: Ameer
 Section: Tweaks

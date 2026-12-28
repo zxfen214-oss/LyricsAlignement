@@ -6,7 +6,7 @@ INSTALL_TARGET_PROCESSES = Music
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = LyricsAlign
-LyricsAlign_FILES = Tweak.x
+LyricsAlign_FILES = Tweak.x LyricsTransform.m
 LyricsAlign_CFLAGS = -fobjc-arc
 LyricsAlign_FRAMEWORKS = Foundation MediaPlayer
 
