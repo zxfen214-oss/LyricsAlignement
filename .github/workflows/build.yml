@@ -5,6 +5,11 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Test eLRC timing and alignment
+        run: |
+          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation \
+            LyricsTransform.m tests/LyricsTransformTests.m -o "$RUNNER_TEMP/lyrics-tests"
+          "$RUNNER_TEMP/lyrics-tests"
       - name: Set up Theos
         run: |
           brew install ldid make
