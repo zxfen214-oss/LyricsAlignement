@@ -74,6 +74,35 @@ int main(void) {
         xml = convert(cleaned, ttml);
         assert([xml containsString:@"<p ttm:agent=\"v2\" begin=\"00:00:00.010\" end=\"00:00:00.800\""]);
         assert([xml containsString:@"<p ttm:agent=\"v1\" begin=\"00:00:04.000\""]);
+
+        // Alternating side blocks, persistent tags, inline overrides and pre-existing agents.
+        NSString *blocks = @"<left>\n[00:10.00]One\n<RIGHT>\n[00:11.00]Two<00:11.55>\n"
+                            @"[00:12.00]Three\n[00:13.00]<left>Four\n<right>[00:14.00]Five</right>";
+        NSString *parts = @"<p begin='10'>One</p><p begin='11' ttm:agent='v1' end='12'>Two</p>"
+                           @"<p begin='12'>Three</p><p begin='13'>Four</p><p begin='14'>Five</p>";
+        xml = convert(LAStripTags(blocks), parts);
+        assert([xml containsString:@"<p ttm:agent=\"v1\" begin='10'>One"]);
+        assert([xml containsString:@"<p ttm:agent=\"v2\" begin='11' end='11.550'>Two"]);
+        assert([xml containsString:@"<p ttm:agent=\"v2\" begin='12'>Three"]);
+        assert([xml containsString:@"<p ttm:agent=\"v1\" begin='13'>Four"]);
+        assert([xml containsString:@"<p ttm:agent=\"v2\" begin='14'>Five"]);
+        assert([xml containsString:@"<ttm:agent type=\"person\" xml:id=\"v2\"/>"]);
+
+        // Edited tags take precedence over a previous capture with the same words and times.
+        xml = convert(@"<left>\n[00:00.01]Love <00:00.07> Me<00:00.80>\n<right>\n[00:04.00]Next", ttml);
+        assert([xml containsString:@"<p ttm:agent=\"v1\" begin=\"00:00:00.010\" end=\"00:00:00.800\""]);
+        assert([xml containsString:@"<p ttm:agent=\"v2\" begin=\"00:00:04.000\""]);
+        xml = convert(@"<right>\n[00:20.00]Here!\n<left>\n[00:24.00]There",
+                      @"<p begin='20.035'>Here</p><p begin='24.0'>There</p>");
+        assert([xml containsString:@"<p ttm:agent=\"v2\" begin='20.035'>Here"]);
+        assert([xml containsString:@"<p ttm:agent=\"v1\" begin='24.0'>There"]);
+        xml = convert(@"<left>[00:25.00]Red\n<right>[00:25.00]Blue",
+                      @"<p begin='25'>Red</p><p begin='25'>Blue</p>");
+        assert([xml containsString:@"<p ttm:agent=\"v1\" begin='25'>Red"]);
+        assert([xml containsString:@"<p ttm:agent=\"v2\" begin='25'>Blue"]);
+        xml = convert(@"[00:20.00]Other\n[00:24.00]Track",
+                      @"<p begin='20'>Other</p><p begin='24'>Track</p>");
+        assert(![xml containsString:@"ttm:agent"]);
         assert(LAApply(nil) == nil && LAStripTags(nil) == nil);
         NSLog(@"LyricsAlign eLRC and alignment tests passed");
     }
