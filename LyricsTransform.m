@@ -66,6 +66,41 @@ static NSString *LAXMLKey(NSString *s) {
     return LAKey([s stringByReplacingOccurrencesOfString:@"&amp;" withString:@"&"]);
 }
 
+// The Music model can return the tagged text and then the same text after
+// stripping. Timing is identical in those reads. Only tags can replace sides.
+static void LARemember(NSDictionary *timings, NSDictionary *sides) {
+    @synchronized (LAMaps) {
+        for (NSUInteger i = 0; i < LAMaps.count; i++) {
+            NSDictionary *old = [LAMaps objectAtIndex:i];
+            if (![[old objectForKey:@"timings"] isEqual:timings]) continue;
+            if (!sides.count) sides = [old objectForKey:@"sides"];
+            [LAMaps removeObjectAtIndex:i];
+            break;
+        }
+        [LAMaps addObject:@{@"timings": timings, @"sides": sides}];
+        if (LAMaps.count > 20) [LAMaps removeObjectAtIndex:0];
+    }
+}
+
+// Use the original 60 ms allowance, preferring the nearest start. Keeping
+// alignment separate lets a converter change punctuation without losing a side.
+static NSString *LASideAt(NSDictionary *sides, NSString *key, NSInteger ms) {
+    if (ms < 0 || !key.length || !sides.count) return nil;
+    NSDictionary *lines = [sides objectForKey:@(ms)];
+    if (!lines) {
+        NSInteger closest = 61;
+        for (NSNumber *time in sides) {
+            NSInteger delta = labs(time.integerValue - ms);
+            if (delta < closest) {
+                lines = [sides objectForKey:time];
+                closest = delta;
+            }
+        }
+    }
+    // Different voices can sing different lyrics at the same timestamp.
+    return lines.count == 1 ? lines.allValues.firstObject : [lines objectForKey:key];
+}
+
 NSString *LAStripTags(NSString *text) {
     if (![text isKindOfClass:NSString.class] || !text.length) return text;
     LAInit();
@@ -74,6 +109,7 @@ NSString *LAStripTags(NSString *text) {
 
     // Key by text as well as time. Different songs often start at 00:00.
     NSMutableDictionary<NSString *, NSMutableArray *> *map = [NSMutableDictionary dictionary];
+    NSMutableDictionary *sides = [NSMutableDictionary dictionary];
     NSMutableArray *clean = [NSMutableArray array];
     NSString *side = aligned ? @"v1" : @"";
     BOOL changed = NO;
@@ -95,7 +131,7 @@ NSString *LAStripTags(NSString *text) {
             if (last && !LAKey([stripped substringFromIndex:NSMaxRange(last.range)]).length) {
                 // Interior timestamps begin words. Only a timestamp after the text ends one.
                 NSInteger t = LALyricTime(stripped, last);
-                NSInteger prior = words.count > 1 ? LALyricTime(stripped, words[words.count - 2]) : -1;
+                NSInteger prior = words.count > 1 ? LALyricTime(stripped, [words objectAtIndex:words.count - 2]) : -1;
                 if (t > prior) stop = t;
                 if ([stripped characterAtIndex:NSMaxRange(last.range) - 1] != '>') {
                     stripped = [stripped stringByReplacingCharactersInRange:NSMakeRange(NSMaxRange(last.range), 0)
@@ -104,23 +140,20 @@ NSString *LAStripTags(NSString *text) {
                 }
             }
             if (key.length) {
-                if (!map[key]) map[key] = [NSMutableArray array];
+                if (![map objectForKey:key]) [map setObject:[NSMutableArray array] forKey:key];
                 for (NSTextCheckingResult *m in starts) {
                     NSInteger start = LALyricTime(stripped, m);
-                    [map[key] addObject:@{@"start": @(start), @"side": lineSide,
-                                          @"end": @(stop > start ? stop : -1)}];
+                    if (aligned) {
+                        if (![sides objectForKey:@(start)]) [sides setObject:[NSMutableDictionary dictionary] forKey:@(start)];
+                        [[sides objectForKey:@(start)] setObject:lineSide forKey:key];
+                    }
+                    [[map objectForKey:key] addObject:@{@"start": @(start), @"end": @(stop > start ? stop : -1)}];
                 }
             }
         }
         if (stripped.length || !line.length) [clean addObject:stripped];
     }
-    if (map.count) {
-        @synchronized (LAMaps) {
-            [LAMaps removeObject:map];
-            [LAMaps addObject:map];
-            if (LAMaps.count > 20) [LAMaps removeObjectAtIndex:0];
-        }
-    }
+    if (map.count) LARemember(map, sides);
     return aligned || changed ? [clean componentsJoinedByString:@"\n"] : text;
 }
 
@@ -128,8 +161,8 @@ static NSDictionary *LAFind(NSDictionary *map, NSString *key, NSInteger ms) {
     if (ms < 0) return nil;
     NSInteger best = 61;
     NSDictionary *match = nil;
-    for (NSDictionary *row in map[key]) {
-        NSInteger distance = labs([row[@"start"] integerValue] - ms);
+    for (NSDictionary *row in [map objectForKey:key]) {
+        NSInteger distance = labs([[row objectForKey:@"start"] integerValue] - ms);
         if (distance < best) { match = row; best = distance; }
     }
     return match;
@@ -207,35 +240,54 @@ NSData *LAApply(NSData *data) {
     }
     if (!timedLyrics) return data;
 
-    // Keep the 80% song threshold. Prefer the latest capture on a tie.
-    NSDictionary *best = nil;
-    NSUInteger bestHits = 0;
-    for (NSDictionary *map in maps) {
+    // Keep exact text + time matching for eLRC. For alignment, fall back to
+    // the 1.1.0 timestamp rule if punctuation or a changed line breaks that
+    // threshold. Require a shared lyric to avoid matching unrelated songs.
+    NSDictionary *best = nil, *sides = nil;
+    NSUInteger bestHits = 0, bestSideHits = 0;
+    for (NSDictionary *song in maps) {
+        NSDictionary *timings = [song objectForKey:@"timings"];
+        NSDictionary *candidate = [song objectForKey:@"sides"];
         NSUInteger hits = 0;
         for (NSUInteger i = 0; i < times.count; i++)
-            if (LAFind(map, keys[i], times[i].integerValue)) hits++;
-        if (hits >= bestHits && hits * 10 >= timedLyrics * 8) { best = map; bestHits = hits; }
+            if (LAFind(timings, [keys objectAtIndex:i], [times objectAtIndex:i].integerValue)) hits++;
+        if (hits && hits >= bestHits && hits * 10 >= timedLyrics * 8) {
+            best = timings;
+            sides = candidate;
+            bestHits = hits;
+        } else if (!best && hits && candidate.count) {
+            NSUInteger sideHits = 0;
+            for (NSUInteger i = 0; i < times.count; i++)
+                if (LASideAt(candidate, [keys objectAtIndex:i], [times objectAtIndex:i].integerValue)) sideHits++;
+            if (sideHits >= bestSideHits && sideHits * 10 >= timedLyrics * 8) {
+                sides = candidate;
+                bestSideHits = sideHits;
+            }
+        }
     }
-    if (!bestHits) return data;
+    if (!best && !sides.count) return data;
 
     BOOL official = [xml containsString:@"itunes:key="] || [xml containsString:@"iTunesMetadata"];
     BOOL aligned = NO;
     NSMutableString *s = [xml mutableCopy];
     for (NSInteger i = (NSInteger)paras.count - 1; i >= 0; i--) {
-        NSDictionary *row = LAFind(best, keys[i], times[i].integerValue);
-        if (!row) continue;
-        NSRange r = [paras[i] rangeAtIndex:1];
+        NSInteger start = [times objectAtIndex:i].integerValue;
+        NSString *key = [keys objectAtIndex:i];
+        if (start < 0 || !key.length) continue;
+        NSDictionary *row = LAFind(best, key, start);
+        NSString *side = LASideAt(sides, key, row ? [[row objectForKey:@"start"] integerValue] : start);
+        if (!row && !side) continue;
+        NSRange r = [[paras objectAtIndex:i] rangeAtIndex:1];
         NSString *open = [xml substringWithRange:r];
-        NSInteger stop = [row[@"end"] integerValue];
-        if (!official && stop > times[i].integerValue) {
-            NSRange bodyRange = [paras[i] rangeAtIndex:2];
+        NSInteger stop = [[row objectForKey:@"end"] integerValue];
+        if (!official && stop > start) {
+            NSRange bodyRange = [[paras objectAtIndex:i] rangeAtIndex:2];
             NSString *body = LAEndBody([xml substringWithRange:bodyRange], stop);
             if (body) {
                 [s replaceCharactersInRange:bodyRange withString:body];
                 open = LASetEnd(open, stop);
             }
         }
-        NSString *side = row[@"side"];
         if (side.length) {
             aligned = YES;
             open = LAStrip(open, agent);
