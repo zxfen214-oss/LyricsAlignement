@@ -15,9 +15,20 @@ jobs:
           echo "TARGET_CC=$cc" >> "$GITHUB_ENV"
           echo 'int test;' | "$cc" -target arm64e-apple-ios15.0 -x c -c -o "$RUNNER_TEMP/probe.o" -
           od -Ax -tx4 -N16 "$RUNNER_TEMP/probe.o"
-      - name: Set up Theos and iOS toolchain
+      - name: Run lyric transformation regression tests
         run: |
           sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgnustep-base-dev libblocksruntime-dev
+          swiftlib="$(dirname "$TARGET_CC")/../lib/swift"
+          mkdir -p "$RUNNER_TEMP/include/objc"
+          ln -s /usr/include/Block.h "$RUNNER_TEMP/include/objc/blocks_runtime.h"
+          "$TARGET_CC" $(gnustep-config --objc-flags) -fblocks -I"$(gcc -print-file-name=include)" \
+            -I"$RUNNER_TEMP/include" -I"$swiftlib" -L"$swiftlib/linux" -Wl,-rpath,"$swiftlib/linux" \
+            LyricsTransform.m tests/LyricsTransformTests.m -o "$RUNNER_TEMP/lyrics-tests" \
+            $(gnustep-config --base-libs) -ldispatch -lBlocksRuntime
+          "$RUNNER_TEMP/lyrics-tests"
+      - name: Set up Theos and iOS toolchain
+        run: |
           sudo apt-get install -y --no-install-recommends fakeroot rsync libxml2 libtinfo6 libtinfo5 libz3-dev
           git clone --recursive --depth 1 --shallow-submodules https://github.com/theos/theos.git "$THEOS"
           mkdir -p "$THEOS/toolchain" "$THEOS/sdks"

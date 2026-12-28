@@ -68,6 +68,12 @@ int main(void) {
         NSString *official = @"<p begin='0.01' end='4.0' xmlns:itunes='urn:test' itunes:key='L1'>Love Me</p>";
         xml = convert(@"[00:00.01]Love Me<00:00.80>", official);
         assert([xml containsString:official]);
+        // Music can read the already-cleaned text again before its TTML is parsed.
+        // A second read must not replace the first line's v2 with an empty side.
+        NSString *cleaned = LAStripTags(tagged);
+        xml = convert(cleaned, ttml);
+        assert([xml containsString:@"<p ttm:agent=\"v2\" begin=\"00:00:00.010\" end=\"00:00:00.800\""]);
+        assert([xml containsString:@"<p ttm:agent=\"v1\" begin=\"00:00:04.000\""]);
         assert(LAApply(nil) == nil && LAStripTags(nil) == nil);
         NSLog(@"LyricsAlign eLRC and alignment tests passed");
     }

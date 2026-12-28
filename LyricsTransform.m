@@ -95,7 +95,7 @@ NSString *LAStripTags(NSString *text) {
             if (last && !LAKey([stripped substringFromIndex:NSMaxRange(last.range)]).length) {
                 // Interior timestamps begin words. Only a timestamp after the text ends one.
                 NSInteger t = LALyricTime(stripped, last);
-                NSInteger prior = words.count > 1 ? LALyricTime(stripped, words[words.count - 2]) : -1;
+                NSInteger prior = words.count > 1 ? LALyricTime(stripped, [words objectAtIndex:words.count - 2]) : -1;
                 if (t > prior) stop = t;
                 if ([stripped characterAtIndex:NSMaxRange(last.range) - 1] != '>') {
                     stripped = [stripped stringByReplacingCharactersInRange:NSMakeRange(NSMaxRange(last.range), 0)
@@ -104,10 +104,10 @@ NSString *LAStripTags(NSString *text) {
                 }
             }
             if (key.length) {
-                if (!map[key]) map[key] = [NSMutableArray array];
+                if (![map objectForKey:key]) [map setObject:[NSMutableArray array] forKey:key];
                 for (NSTextCheckingResult *m in starts) {
                     NSInteger start = LALyricTime(stripped, m);
-                    [map[key] addObject:@{@"start": @(start), @"side": lineSide,
+                    [[map objectForKey:key] addObject:@{@"start": @(start), @"side": lineSide,
                                           @"end": @(stop > start ? stop : -1)}];
                 }
             }
@@ -128,8 +128,8 @@ static NSDictionary *LAFind(NSDictionary *map, NSString *key, NSInteger ms) {
     if (ms < 0) return nil;
     NSInteger best = 61;
     NSDictionary *match = nil;
-    for (NSDictionary *row in map[key]) {
-        NSInteger distance = labs([row[@"start"] integerValue] - ms);
+    for (NSDictionary *row in [map objectForKey:key]) {
+        NSInteger distance = labs([[row objectForKey:@"start"] integerValue] - ms);
         if (distance < best) { match = row; best = distance; }
     }
     return match;
@@ -213,7 +213,7 @@ NSData *LAApply(NSData *data) {
     for (NSDictionary *map in maps) {
         NSUInteger hits = 0;
         for (NSUInteger i = 0; i < times.count; i++)
-            if (LAFind(map, keys[i], times[i].integerValue)) hits++;
+            if (LAFind(map, [keys objectAtIndex:i], [times objectAtIndex:i].integerValue)) hits++;
         if (hits >= bestHits && hits * 10 >= timedLyrics * 8) { best = map; bestHits = hits; }
     }
     if (!bestHits) return data;
@@ -222,20 +222,20 @@ NSData *LAApply(NSData *data) {
     BOOL aligned = NO;
     NSMutableString *s = [xml mutableCopy];
     for (NSInteger i = (NSInteger)paras.count - 1; i >= 0; i--) {
-        NSDictionary *row = LAFind(best, keys[i], times[i].integerValue);
+        NSDictionary *row = LAFind(best, [keys objectAtIndex:i], [times objectAtIndex:i].integerValue);
         if (!row) continue;
-        NSRange r = [paras[i] rangeAtIndex:1];
+        NSRange r = [[paras objectAtIndex:i] rangeAtIndex:1];
         NSString *open = [xml substringWithRange:r];
-        NSInteger stop = [row[@"end"] integerValue];
-        if (!official && stop > times[i].integerValue) {
-            NSRange bodyRange = [paras[i] rangeAtIndex:2];
+        NSInteger stop = [[row objectForKey:@"end"] integerValue];
+        if (!official && stop > [times objectAtIndex:i].integerValue) {
+            NSRange bodyRange = [[paras objectAtIndex:i] rangeAtIndex:2];
             NSString *body = LAEndBody([xml substringWithRange:bodyRange], stop);
             if (body) {
                 [s replaceCharactersInRange:bodyRange withString:body];
                 open = LASetEnd(open, stop);
             }
         }
-        NSString *side = row[@"side"];
+        NSString *side = [row objectForKey:@"side"];
         if (side.length) {
             aligned = YES;
             open = LAStrip(open, agent);
