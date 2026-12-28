@@ -25,7 +25,7 @@ jobs:
           "$TARGET_CC" $(gnustep-config --objc-flags) -fblocks -I"$(gcc -print-file-name=include)" \
             -I"$RUNNER_TEMP/include" -I"$swiftlib" -L"$swiftlib/linux" -Wl,-rpath,"$swiftlib/linux" \
             LyricsTransform.m tests/LyricsTransformTests.m -o "$RUNNER_TEMP/lyrics-tests" \
-            $(gnustep-config --base-libs) -ldispatch -lBlocksRuntime
+            -L"$(dirname "$(gcc -print-file-name=libobjc.so)")" $(gnustep-config --base-libs) -ldispatch -lBlocksRuntime
           "$RUNNER_TEMP/lyrics-tests"
       - name: Set up Theos and iOS toolchain
         run: |
