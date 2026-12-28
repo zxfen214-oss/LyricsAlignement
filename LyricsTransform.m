@@ -14,9 +14,9 @@ static void LAInit(void) {
     dispatch_once(&once, ^{
         LAMaps = [NSMutableArray array];
         tag = LARegex(@"</?(left|right)>");
-        stamp = LARegex(@"\\[(\\d+:\\d{2}(?:[.:]\\d{1,3})?)\\]");
+        stamp = LARegex(@"\\[(\\d{1,4}:[0-5]\\d(?:[.:]\\d{1,3})?)\\]");
         // Accept a missing '>' only at the very end of the line.
-        wordTime = LARegex(@"<(\\d+:\\d{2}(?:[.:]\\d{1,3})?)(?:>|(?=\\s*$))");
+        wordTime = LARegex(@"<(\\d{1,4}:[0-5]\\d(?:[.:]\\d{1,3})?)(?:>|(?=\\s*$))");
         para = LARegex(@"(<p\\s[^>]*>)([\\s\\S]*?)</p\\s*>");
         span = LARegex(@"(<span\\s[^>]*>)([^<]*)</span\\s*>");
         begin = LARegex(@"\\sbegin\\s*=\\s*[\"']([^\"']+)[\"']");
@@ -77,7 +77,8 @@ NSString *LAStripTags(NSString *text) {
     NSMutableArray *clean = [NSMutableArray array];
     NSString *side = aligned ? @"v1" : @"";
     BOOL changed = NO;
-    for (NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+    NSString *lines = [text stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];
+    for (NSString *line in [lines componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
         NSString *lineSide = side;
         for (NSTextCheckingResult *m in [tag matchesInString:line options:0 range:LAFull(line)]) {
             NSString *whole = [line substringWithRange:m.range].lowercaseString;
@@ -196,11 +197,15 @@ NSData *LAApply(NSData *data) {
     if (!paras.count) return data;
     NSMutableArray<NSNumber *> *times = [NSMutableArray array];
     NSMutableArray<NSString *> *keys = [NSMutableArray array];
+    NSUInteger timedLyrics = 0;
     for (NSTextCheckingResult *p in paras) {
         NSString *open = [xml substringWithRange:[p rangeAtIndex:1]];
         [times addObject:@(LAMillis(LAAttribute(open, begin)))];
         [keys addObject:LAXMLKey([xml substringWithRange:[p rangeAtIndex:2]])];
+        // Instrumental gaps may have their own empty paragraph in the TTML.
+        if (times.lastObject.integerValue >= 0 && keys.lastObject.length) timedLyrics++;
     }
+    if (!timedLyrics) return data;
 
     // Keep the 80% song threshold. Prefer the latest capture on a tie.
     NSDictionary *best = nil;
@@ -209,7 +214,7 @@ NSData *LAApply(NSData *data) {
         NSUInteger hits = 0;
         for (NSUInteger i = 0; i < times.count; i++)
             if (LAFind(map, keys[i], times[i].integerValue)) hits++;
-        if (hits >= bestHits && hits * 10 >= times.count * 8) { best = map; bestHits = hits; }
+        if (hits >= bestHits && hits * 10 >= timedLyrics * 8) { best = map; bestHits = hits; }
     }
     if (!bestHits) return data;
 

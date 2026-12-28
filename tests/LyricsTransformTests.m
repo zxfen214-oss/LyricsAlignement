@@ -52,6 +52,19 @@ int main(void) {
                       @"<p begin='1.00' end='1.05'>Yo</p><p begin='1.05' end='3.0'>Yo</p>");
         assert([xml containsString:@"end='1.030'"] && [xml containsString:@"end='1.400'"]);
 
+        // A time-only line marks a gap, not a second sung line.
+        NSString *gap = @"<p begin='00:04.000' end='00:07.000'> </p>";
+        xml = convert(@"[00:00.01]Love <00:00.07> Me<00:00.80>\r\n[00:04.00]",
+                      [first stringByAppendingString:gap]);
+        assert([xml containsString:fixed] && [xml containsString:gap]);
+
+        // A marker must never put the span's end before its actual TTML start.
+        NSString *late = @"<p begin='0.01' end='4'><span begin='0.9' end='4'>Me</span></p>";
+        xml = convert(@"[00:00.01]Me<00:00.80>", late);
+        assert([xml containsString:late]);
+        assert([LAStripTags(@"<right>\r\n[00:01.00]Hello\r\n[00:02.00]There")
+                isEqualToString:@"[00:01.00]Hello\n[00:02.00]There"]);
+
         NSString *official = @"<p begin='0.01' end='4.0' xmlns:itunes='urn:test' itunes:key='L1'>Love Me</p>";
         xml = convert(@"[00:00.01]Love Me<00:00.80>", official);
         assert([xml containsString:official]);
